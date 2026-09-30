@@ -88,6 +88,20 @@ def _web_search_tool_type(model: str) -> str:
     return _WEB_SEARCH_BASIC if model.startswith("claude-haiku") else _WEB_SEARCH_FILTERED
 
 
+# Effort для чата. На Sonnet 5.5 документация рекомендует low для диалога:
+# меньше думает, быстрее отвечает и тратит меньше токенов (thinking входит
+# в max_tokens). Haiku 4.5 параметр effort не поддерживает (400), ему не шлём.
+CHAT_EFFORT = "low"
+
+
+def _output_config(model: str) -> dict[str, Any] | None:
+    return None if model.startswith("claude-haiku") else {"effort": CHAT_EFFORT}
+
+
+_OUTPUT_CONFIG = _output_config(CHAT_MODEL)
+_EXTRA_PARAMS: dict[str, Any] = {"output_config": _OUTPUT_CONFIG} if _OUTPUT_CONFIG else {}
+
+
 TOOLS: list[dict[str, Any]] = [
     {"type": _web_search_tool_type(CHAT_MODEL), "name": "web_search"},
 ]
@@ -188,6 +202,7 @@ async def _call_anthropic(
             system=system,
             messages=messages,  # type: ignore[arg-type]  # SDK TypedDicts; plain dicts work at runtime
             tools=tools,  # type: ignore[arg-type]
+            **_EXTRA_PARAMS,
         ) as stream:
             response = await stream.get_final_message()
         # Логируем КАЖДУЮ итерацию: при pause_turn (web_search) их несколько,
