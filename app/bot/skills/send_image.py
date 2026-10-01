@@ -5,6 +5,7 @@ from typing import Any
 from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, Message
 
+from app.bot.userfmt import display_name
 from app.services.image_memory import (
     note_search_failed,
     note_search_sent,
@@ -96,6 +97,7 @@ class SendImageSkill:
         raw: str = params["raw"]
         fallback: str = params["fallback"]
         user_text: str = params.get("user_text") or raw
+        author = display_name(message.from_user)
         chat_id = message.chat.id
 
         assert message.bot is not None  # aiogram populates this for incoming updates
@@ -112,7 +114,9 @@ class SendImageSkill:
         if not urls:
             reply = f"Не нашёл картинок по «{query}»."
             await message.answer(reply)
-            await remember_image_event(chat_id, user_text, note_search_failed(query, reply))
+            await remember_image_event(
+                chat_id, user_text, note_search_failed(query, reply), author=author
+            )
             return
 
         for i, url in enumerate(urls):
@@ -132,6 +136,7 @@ class SendImageSkill:
                     user_text,
                     note_search_sent(query, raw, url, caption),
                     (body, mime),
+                    author=author,
                 )
                 return
 
@@ -140,4 +145,6 @@ class SendImageSkill:
             f"Хосты блокируют hot-link — попробуй другой запрос."
         )
         await message.answer(reply)
-        await remember_image_event(chat_id, user_text, note_search_failed(query, reply))
+        await remember_image_event(
+            chat_id, user_text, note_search_failed(query, reply), author=author
+        )

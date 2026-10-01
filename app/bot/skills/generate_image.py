@@ -7,6 +7,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import BufferedInputFile, Message
 
 from app.bot.image_limit import record_drawing, refuse_if_over_limit
+from app.bot.userfmt import display_name
 from app.services.image_archive import archive_image
 from app.services.image_generate import generate_image
 from app.services.image_memory import (
@@ -103,11 +104,11 @@ def extract_generate_intent(text: str) -> dict[str, str] | None:
     """
     stripped = text.strip()
 
-    # Глагол-led: «нарисуй кота», «покажи картинку дракона», «пришли мне закат».
+    # Глагол-led: «нарисуй кота», «сгенерируй мне закат».
     m = GEN_RE.match(stripped)
     if m:
         prompt = m.group(1).strip()
-        # «покажи картинку дракона» → «дракона»: срезаем лишний маркер картинки.
+        # «нарисуй картинку дракона» → «дракона»: срезаем лишний маркер картинки.
         prompt = LEADING_NOUN_RE.sub("", prompt, count=1).strip(EDGE_TRIM)
         return {"prompt": prompt} if prompt else None
 
@@ -137,6 +138,7 @@ class GenerateImageSkill:
         _ = state  # not used; FSM is wired only for skills that need it
         prompt: str = params["prompt"]
         user_text: str = params.get("user_text") or prompt
+        author = display_name(message.from_user)
         chat_id = message.chat.id
 
         # Каждый исход (отказ по лимиту, неудача, успех) записываем в историю
@@ -144,7 +146,10 @@ class GenerateImageSkill:
         refusal = await refuse_if_over_limit(message)
         if refusal is not None:
             await remember_image_event(
-                chat_id, user_text, note_quota_refused(f"генерировать картинку «{prompt}»", refusal)
+                chat_id,
+                user_text,
+                note_quota_refused(f"генерировать картинку «{prompt}»", refusal),
+                author=author,
             )
             return
 
@@ -156,7 +161,7 @@ class GenerateImageSkill:
         if result is None:
             await message.answer(GEN_FAILED_REPLY)
             await remember_image_event(
-                chat_id, user_text, note_generation_failed(prompt, GEN_FAILED_REPLY)
+                chat_id, user_text, note_generation_failed(prompt, GEN_FAILED_REPLY), author=author
             )
             return
 
@@ -184,4 +189,5 @@ class GenerateImageSkill:
             user_text,
             note_generated(prompt, result.text, remaining),
             (result.data, result.mime),
+            author=author,
         )

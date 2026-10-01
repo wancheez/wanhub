@@ -142,11 +142,14 @@ def _remember_sync(
     note: str,
     image: tuple[bytes, str] | None,
     user_image: tuple[bytes, str] | None,
+    author: str | None,
 ) -> None:
     # Все строки одного события — последовательно в одном потоке, чтобы порядок
     # внутри чата не перемешался с параллельными записями.
     if user_text is not None:
-        append_message(chat_id, "user", user_text.strip() or EMPTY_USER_TEXT, image=user_image)
+        append_message(
+            chat_id, "user", user_text.strip() or EMPTY_USER_TEXT, image=user_image, author=author
+        )
     append_message(chat_id, "assistant", note)
     if image is not None:
         append_message(chat_id, "user", ATTACHMENT_LABEL, image=image)
@@ -159,13 +162,15 @@ async def remember_image_event(
     image: tuple[bytes, str] | None = None,
     *,
     user_image: tuple[bytes, str] | None = None,
+    author: str | None = None,
 ) -> None:
     """Записать картиночное событие в историю чата (best-effort, ошибки глотаем).
 
     `user_text=None` — user-строку не писать (уже записана в chat()).
     `user_image` — исходное фото пользователя, прикладывается к user-строке.
+    `author` — имя пользователя для user-строки.
     """
     try:
-        await asyncio.to_thread(_remember_sync, chat_id, user_text, note, image, user_image)
+        await asyncio.to_thread(_remember_sync, chat_id, user_text, note, image, user_image, author)
     except Exception:
         log.exception("image_memory: не удалось записать событие в историю chat_id=%s", chat_id)

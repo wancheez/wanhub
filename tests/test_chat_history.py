@@ -2,6 +2,7 @@
 `messages` для Claude, prune и очистка."""
 
 import sqlite3
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 
@@ -74,6 +75,61 @@ def test_limit_keeps_recent() -> None:
         chat_history.append_message(1, "user", f"msg{i}")
     out = chat_history.load_history(1, limit=2)
     assert [m["content"] for m in out] == ["msg3", "msg4"]
+
+
+def _local_stamp(y: int, mo: int, d: int, h: int, mi: int) -> str:
+    msk = timezone(timedelta(hours=3))
+    return datetime(y, mo, d, h, mi, tzinfo=UTC).astimezone(msk).strftime("%d.%m %H:%M")
+
+
+def test_with_meta_prefixes_only_user_rows(isolated_db: Path) -> None:
+    chat_history.load_history(1, 1)  # создать схему
+    with sqlite3.connect(isolated_db / "chat.sqlite3") as c:
+        c.execute(
+            "INSERT INTO chat_messages (chat_id, role, content, created_at, author) "
+            "VALUES (1, 'user', 'вопрос', '2026-09-30 10:05:00', 'Рома')"
+        )
+        c.execute(
+            "INSERT INTO chat_messages (chat_id, role, content, created_at) "
+            "VALUES (1, 'user', 'без автора', '2026-09-30 10:06:00')"
+        )
+        c.execute(
+            "INSERT INTO chat_messages (chat_id, role, content) VALUES (1, 'assistant', 'ответ')"
+        )
+    out = chat_history.load_history(1, 10, with_meta=True)
+    assert [m["content"] for m in out] == [
+        f"[{_local_stamp(2026, 9, 30, 10, 5)}, Рома] вопрос",
+        f"[{_local_stamp(2026, 9, 30, 10, 6)}] без автора",
+        "ответ",
+    ]
+    # Без флага история прежняя.
+    assert [m["content"] for m in chat_history.load_history(1, 10)] == [
+        "вопрос",
+        "без автора",
+        "ответ",
+    ]
+
+
+def test_with_meta_prefixes_image_row_text() -> None:
+    chat_history.append_message(1, "user", "фото", image=(_png(64, 64), "image/png"), author="Аня")
+    out = chat_history.load_history(1, 10, with_meta=True)
+    assert out[0]["content"][1]["text"].endswith(", Аня] фото")
+
+
+def test_migrates_old_schema_without_author(isolated_db: Path) -> None:
+    db = isolated_db / "chat.sqlite3"
+    with sqlite3.connect(db) as c:
+        c.execute(
+            """
+            CREATE TABLE chat_messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id INTEGER NOT NULL, role TEXT NOT NULL, content TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now')), image_path TEXT)
+            """
+        )
+    chat_history.append_message(1, "user", "привет", author="Рома")
+    assert "author" in _columns(db)
+    assert chat_history.load_history(1, 10, with_meta=True)[0]["content"].endswith(", Рома] привет")
 
 
 def test_negative_chat_id_works_end_to_end(isolated_db: Path) -> None:

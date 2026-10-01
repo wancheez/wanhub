@@ -5,6 +5,7 @@ async-контекст с `get_final_message()`, аргументы каждог
 """
 
 import asyncio
+import re
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -98,8 +99,14 @@ def test_history_is_prepended(monkeypatch) -> None:
     chat_history.append_message(1, "user", "раньше")
     chat_history.append_message(1, "assistant", "да")
     fake = _install(monkeypatch, _final(_text_block("ок")))
-    asyncio.run(chat_mod.chat(1, "теперь"))
-    assert [m["content"] for m in fake.calls[0]["messages"]] == ["раньше", "да", "теперь"]
+    asyncio.run(chat_mod.chat(1, "теперь", user_name="Рома"))
+    contents = [m["content"] for m in fake.calls[0]["messages"]]
+    # Реплики пользователя из истории идут с меткой времени, текущая — без неё.
+    assert re.fullmatch(r"\[\d{2}\.\d{2} \d{2}:\d{2}\] раньше", contents[0])
+    assert contents[1:] == ["да", "теперь"]
+    # Текущая реплика записана с автором и на следующем ходу придёт с именем.
+    last = chat_history.load_history(1, 10, with_meta=True)[-2]
+    assert last["content"].endswith(", Рома] теперь")
 
 
 def test_pause_turn_loop_resumes(monkeypatch) -> None:
@@ -168,3 +175,15 @@ def test_other_tool_names_are_ignored(monkeypatch) -> None:
     _install(monkeypatch, _final(_tool_block(name="other", instruction="x"), _text_block("ок")))
     reply = asyncio.run(chat_mod.chat(1, "x", image=(_png(), "image/png")))
     assert reply == chat_mod.ChatReply("ок", None)
+
+
+def test_system_prompt_static_block_is_cached_and_stable() -> None:
+    a = chat_mod._system_prompt("private", user_name="Рома")
+    b = chat_mod._system_prompt("supergroup", chat_title="Группа", user_name="Аня")
+    # Статика кэшируется и не зависит от чата и собеседника, иначе кэш не сработает.
+    assert a[0]["cache_control"] == {"type": "ephemeral"}
+    assert a[0]["text"] == b[0]["text"]
+    assert "cache_control" not in a[1]
+    assert "Аня" in b[1]["text"] and "Группа" in b[1]["text"] and "МСК" in b[1]["text"]
+    # Все плейсхолдеры подставлены.
+    assert not re.search(r"\{[a-z_]+\}", a[0]["text"] + a[1]["text"])

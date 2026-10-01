@@ -19,6 +19,13 @@ def fmt_user(user: User | None) -> str:
     return " ".join(parts)
 
 
+def display_name(user: User | None) -> str | None:
+    """Имя для истории чата и промпта: полное имя, иначе username, иначе None."""
+    if user is None:
+        return None
+    return user.full_name or user.username or None
+
+
 def event_summary(event: TelegramObject) -> str:
     """Короткое описание содержимого апдейта для access-лога."""
     if isinstance(event, CallbackQuery):

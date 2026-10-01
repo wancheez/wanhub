@@ -27,6 +27,7 @@ import shutil
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from datetime import UTC, datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -54,10 +55,31 @@ IMAGE_DETACHED_MARKER = (
 )
 
 
+def _meta_prefix(created_at: str, author: str | None) -> str:
+    """Префикс «[ДД.ММ ЧЧ:ММ, Автор] » для user-строки истории.
+
+    Время из created_at (UTC в SQLite) переводится в МСК: в системном промпте
+    «сейчас» тоже московское, и модель видит, что разговор был час назад, а не
+    только что. Автор нужен в группах, где история смешана
+    из реплик разных людей; у строк без автора остаётся только время.
+    """
+    parts: list[str] = []
+    try:
+        dt = datetime.fromisoformat(created_at).replace(tzinfo=UTC).astimezone(_MSK)
+        parts.append(dt.strftime("%d.%m %H:%M"))
+    except ValueError:
+        pass
+    if author:
+        parts.append(author)
+    return f"[{', '.join(parts)}] " if parts else ""
+
+
 def detached_content(content: str) -> str:
     """Текст строки истории, у которой картинка больше не прикладывается."""
     return f"{content}\n{IMAGE_DETACHED_MARKER}"
 
+
+_MSK = timezone(timedelta(hours=3))  # метки истории в том же поясе, что «сейчас» в промпте
 
 log = logging.getLogger("app")
 
@@ -89,28 +111,30 @@ def _ensure_schema() -> None:
                 role       TEXT NOT NULL,
                 content    TEXT NOT NULL,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                image_path TEXT
+                image_path TEXT,
+                author     TEXT
             )
             """
         )
         c.execute(
             "CREATE INDEX IF NOT EXISTS idx_chat_messages_chat_id ON chat_messages(chat_id, id)"
         )
-        _migrate_image_path(c)
+        _migrate_columns(c)
     _schema_initialized = True
     log.info("chat_history: SQLite ready at %s", DB_PATH)
 
 
-def _migrate_image_path(c: sqlite3.Connection) -> None:
-    """Идемпотентно добавить `image_path` в старую таблицу без этой колонки.
+def _migrate_columns(c: sqlite3.Connection) -> None:
+    """Идемпотентно добавить `image_path` и `author` в старую таблицу без них.
 
     `ALTER TABLE ADD COLUMN IF NOT EXISTS` в SQLite нет, поэтому смотрим
     `PRAGMA table_info` и добавляем только недостающее (как deal_db).
     """
     existing = {row["name"] for row in c.execute("PRAGMA table_info(chat_messages)")}
-    if "image_path" not in existing:
-        c.execute("ALTER TABLE chat_messages ADD COLUMN image_path TEXT")
-        log.info("chat_history: migrated chat_messages — added column image_path")
+    for column in ("image_path", "author"):
+        if column not in existing:
+            c.execute(f"ALTER TABLE chat_messages ADD COLUMN {column} TEXT")
+            log.info("chat_history: migrated chat_messages — added column %s", column)
 
 
 # ── картинки ────────────────────────────────────────────────────────────────
@@ -192,17 +216,20 @@ def _image_block(rel_path: str) -> dict[str, Any] | None:
 # ── публичный API ───────────────────────────────────────────────────────────
 
 
-def load_history(chat_id: int, limit: int) -> list[dict[str, Any]]:
+def load_history(chat_id: int, limit: int, *, with_meta: bool = False) -> list[dict[str, Any]]:
     """Return the most recent `limit` messages for chat_id, in chronological order.
 
     Текстовые строки — `{"role", "content": str}`. Строки с картинкой (не более
     MAX_HISTORY_IMAGES самых свежих) — `content` списком блоков: image + text.
     Остальные строки с картинкой деградируют: текст + IMAGE_DETACHED_MARKER.
+
+    `with_meta` добавляет к тексту user-строк префикс «[ДД.ММ ЧЧ:ММ, Автор] »,
+    чтобы модель отличала старые темы от текущей реплики и разных людей в группе.
     """
     _ensure_schema()
     with _conn() as c:
         rows = c.execute(
-            "SELECT role, content, image_path FROM chat_messages "
+            "SELECT role, content, image_path, created_at, author FROM chat_messages "
             "WHERE chat_id = ? ORDER BY id DESC LIMIT ?",
             (chat_id, limit),
         ).fetchall()
@@ -210,23 +237,33 @@ def load_history(chat_id: int, limit: int) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     attached = 0
     for r in rows:  # от новых к старым — так первыми попадают свежие картинки
+        content = r["content"]
+        if with_meta and r["role"] == "user":
+            content = _meta_prefix(r["created_at"], r["author"]) + content
         if r["image_path"] is None:
-            out.append({"role": r["role"], "content": r["content"]})
+            out.append({"role": r["role"], "content": content})
             continue
         block = _image_block(r["image_path"]) if attached < MAX_HISTORY_IMAGES else None
         if block is None:
-            out.append({"role": r["role"], "content": detached_content(r["content"])})
+            out.append({"role": r["role"], "content": detached_content(content)})
             continue
         attached += 1
-        out.append({"role": r["role"], "content": [block, {"type": "text", "text": r["content"]}]})
+        out.append({"role": r["role"], "content": [block, {"type": "text", "text": content}]})
     out.reverse()
     return out
 
 
 def append_message(
-    chat_id: int, role: str, content: str, image: tuple[bytes, str] | None = None
+    chat_id: int,
+    role: str,
+    content: str,
+    image: tuple[bytes, str] | None = None,
+    *,
+    author: str | None = None,
 ) -> None:
     """Добавить строку истории. `image=(bytes, mime)` допустим только для role="user".
+
+    `author` — имя человека, написавшего user-строку (None для строк бота).
 
     С картинкой вызов делает CPU-работу (Pillow) и I/O — вызывать через
     `asyncio.to_thread`, как и остальные функции модуля.
@@ -237,8 +274,9 @@ def append_message(
     image_path = _store_image(chat_id, image[0], image[1]) if image is not None else None
     with _conn() as c:
         c.execute(
-            "INSERT INTO chat_messages (chat_id, role, content, image_path) VALUES (?, ?, ?, ?)",
-            (chat_id, role, content, image_path),
+            "INSERT INTO chat_messages (chat_id, role, content, image_path, author) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (chat_id, role, content, image_path, author),
         )
         if image_path is not None:
             _prune_images(c, chat_id)

@@ -2,7 +2,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from anthropic import AsyncAnthropic
@@ -37,7 +37,18 @@ MAX_TOKENS = 1024
 MAX_HISTORY_MESSAGES = 20  # how many user+assistant turns to keep in context
 MAX_PAUSE_TURN_ITERATIONS = 3  # cap server-side tool loop resumes
 
-_PROMPT_TEMPLATE = load_prompt("chat")
+# Системный промпт из двух блоков. Статический (правила, игры, формат) не
+# меняется между запросами и кэшируется; динамический (чат, собеседник,
+# время) идёт после него и в кэш не попадает. Если поставить время в начало,
+# префикс менялся бы каждую минуту и кэш не работал бы вовсе.
+_STATIC_PROMPT = (
+    load_prompt("chat")
+    .replace("{model}", CHAT_MODEL)
+    .replace("{bot_username}", TELEGRAM_BOT_USERNAME or "wanbot")  # bare, без @
+)
+_CONTEXT_TEMPLATE = load_prompt("chat_context")
+
+MSK = timezone(timedelta(hours=3))  # как в image_quota и anekdot: время бота — московское
 
 _CHAT_TYPE_LABEL = {
     "private": "личный диалог 1-на-1 с пользователем",
@@ -53,23 +64,21 @@ def _system_prompt(
     chat_title: str | None = None,
     user_name: str | None = None,
     user_language: str | None = None,
-) -> str:
-    """Build the system prompt at call time so per-call context (chat type,
-    user, time) gets injected. Static placeholders (model, bot handle) are
-    just config substitutions.
-    """
-    username = TELEGRAM_BOT_USERNAME or "wanbot"  # bare, no @ — prompt adds it where needed
+) -> list[dict[str, Any]]:
+    """System-блоки для Anthropic API: кэшируемая статика + контекст этого вызова."""
     label = _CHAT_TYPE_LABEL.get(chat_type, chat_type)
-    now = datetime.now().strftime("%Y-%m-%d %H:%M (%a, локальное время сервера)")
-    return (
-        _PROMPT_TEMPLATE.replace("{model}", CHAT_MODEL)
-        .replace("{bot_username}", username)
-        .replace("{chat_type}", label)
+    now = datetime.now(MSK).strftime("%Y-%m-%d %H:%M (%a, МСК)")
+    context = (
+        _CONTEXT_TEMPLATE.replace("{chat_type}", label)
         .replace("{chat_title}", chat_title or "—")
         .replace("{user_name}", user_name or "—")
         .replace("{user_language}", user_language or "—")
         .replace("{now}", now)
     )
+    return [
+        {"type": "text", "text": _STATIC_PROMPT, "cache_control": {"type": "ephemeral"}},
+        {"type": "text", "text": context},
+    ]
 
 
 # Anthropic-hosted tools — run on Anthropic infra, no client implementation needed.
@@ -179,7 +188,7 @@ def _edit_instruction(blocks: Any) -> str | None:
 async def _call_anthropic(
     history: list[dict[str, Any]],
     user_content: UserContent,
-    system: str,
+    system: list[dict[str, Any]],
     op: str = "chat",
     *,
     allow_edit: bool = False,
@@ -199,7 +208,7 @@ async def _call_anthropic(
         async with client.messages.stream(
             model=CHAT_MODEL,
             max_tokens=MAX_TOKENS,
-            system=system,
+            system=system,  # type: ignore[arg-type]
             messages=messages,  # type: ignore[arg-type]  # SDK TypedDicts; plain dicts work at runtime
             tools=tools,  # type: ignore[arg-type]
             **_EXTRA_PARAMS,
@@ -245,7 +254,9 @@ async def chat(
     user-строкой и включает тул edit_image.
     """
     # SQLite-вызовы синхронные — уводим их в thread pool, чтобы не блокировать event loop.
-    history = await asyncio.to_thread(load_history, chat_id, MAX_HISTORY_MESSAGES - 1)
+    history = await asyncio.to_thread(
+        load_history, chat_id, MAX_HISTORY_MESSAGES - 1, with_meta=True
+    )
     system = _system_prompt(
         chat_type,
         chat_title=chat_title,
@@ -258,7 +269,7 @@ async def chat(
     reply = await _call_anthropic(history, content, system, allow_edit=image is not None)
 
     # Persist the round-trip only on success — failed calls don't pollute history.
-    await asyncio.to_thread(append_message, chat_id, "user", user_message, image)
+    await asyncio.to_thread(append_message, chat_id, "user", user_message, image, author=user_name)
     # На пути через тул текст Claude («Сейчас сделаю») не сохраняем: исход
     # правки запишет хендлер служебной заметкой (services.image_memory).
     if reply.text and reply.edit_instruction is None:

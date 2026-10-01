@@ -23,6 +23,7 @@ from app.bot.image_limit import record_drawing, refuse_if_over_limit
 from app.bot.photo_intent import looks_like_edit
 from app.bot.skills import try_skills
 from app.bot.skills.generate_image import resolve_generation_with_reply
+from app.bot.userfmt import display_name
 from app.services.chat import chat, reset_chat
 from app.services.chat_history import append_message
 from app.services.image_archive import archive_image
@@ -238,7 +239,12 @@ async def _remember_album_photo(message: Message, photo: PhotoSize) -> None:
         if data is None:
             return
         await asyncio.to_thread(
-            append_message, message.chat.id, "user", ALBUM_PHOTO_TEXT, (data, "image/jpeg")
+            append_message,
+            message.chat.id,
+            "user",
+            ALBUM_PHOTO_TEXT,
+            (data, "image/jpeg"),
+            author=display_name(message.from_user),
         )
     except Exception:
         log.exception("photo: не удалось сохранить фото альбома в историю")
@@ -268,6 +274,7 @@ async def _run_photo_edit(
             message.chat.id,
             instruction,
             note_edit_download_failed(instruction, PHOTO_DOWNLOAD_FAILED_REPLY),
+            author=display_name(message.from_user),
         )
         return
     await _edit_photo_bytes(message, data, instruction, source=source, user_text=instruction)
@@ -296,6 +303,7 @@ async def _edit_photo_bytes(
             user_text,
             note_quota_refused(f"редактировать фото по инструкции «{instruction}»", refusal),
             user_image=src_img,
+            author=display_name(message.from_user),
         )
         return
 
@@ -310,6 +318,7 @@ async def _edit_photo_bytes(
             user_text,
             note_edit_failed(instruction, EDIT_FAILED_REPLY),
             user_image=src_img,
+            author=display_name(message.from_user),
         )
         return
 
@@ -332,7 +341,12 @@ async def _edit_photo_bytes(
     else:
         note = note_edited(instruction, source, result.text, remaining)
     await remember_image_event(
-        chat_id, user_text, note, (result.data, result.mime), user_image=src_img
+        chat_id,
+        user_text,
+        note,
+        (result.data, result.mime),
+        user_image=src_img,
+        author=display_name(message.from_user),
     )
 
 
@@ -390,7 +404,7 @@ async def _do_chat(message: Message, text: str, *, photo: PhotoSize | None = Non
             return
 
     user = message.from_user
-    user_name = (user.full_name or user.username) if user else None
+    user_name = display_name(user)
     user_language = user.language_code if user else None
     chat_title = message.chat.title  # None for private chats
 
