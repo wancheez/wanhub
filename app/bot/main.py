@@ -31,8 +31,8 @@ async def start_bot() -> None:
     log.info("start_bot: begin, version=%s", get_version().short())
 
     if not TELEGRAM_BOT_TOKEN:
-        log.info("start_bot: bot disabled (TELEGRAM_BOT_TOKEN not set)")
-        return
+        log.error("TELEGRAM_BOT_TOKEN не задан. Укажи токен бота в .env.")
+        raise SystemExit(1)
 
     if TELEGRAM_ADMIN_ID is None:
         log.warning(

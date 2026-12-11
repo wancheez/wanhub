@@ -1,29 +1,15 @@
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from app.api.auth import require_user_api
-from app.main import app
-from app.services.telemt import TelemtUnavailable, build_snapshot, parse_metrics
+from app.services.telemt import build_snapshot, parse_metrics
 
 FIXTURE = Path(__file__).resolve().parent / "telemt.metrics.example"
-client = TestClient(app)
-
-_FAKE_USER = {"id": 1, "username": "test", "status": "approved"}
 
 
 @pytest.fixture
 def metrics_text() -> str:
     return FIXTURE.read_text()
-
-
-@pytest.fixture
-def authed(monkeypatch: pytest.MonkeyPatch) -> None:
-    app.dependency_overrides[require_user_api] = lambda: _FAKE_USER
-    monkeypatch.setattr("app.api.routes.telemt.current_user", lambda _req: _FAKE_USER)
-    yield
-    app.dependency_overrides.clear()
 
 
 def test_parser_handles_comments_and_labels(metrics_text: str) -> None:
@@ -131,51 +117,3 @@ def test_snapshot_handles_missing_metrics() -> None:
     assert s.uptime_seconds == 0.0
     assert s.connections_total == 0
     assert s.users == []
-
-
-def test_telemt_json_requires_auth() -> None:
-    response = client.get("/api/telemt")
-    assert response.status_code == 401
-
-
-def test_telemt_page_redirects_when_unauthed() -> None:
-    response = client.get("/telemt", follow_redirects=False)
-    assert response.status_code == 303
-    assert response.headers["location"].startswith("/login?next=/telemt")
-
-
-def test_telemt_json_when_url_unset(authed: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def boom() -> None:
-        raise TelemtUnavailable("TELEMT_METRICS_URL is not set")
-
-    monkeypatch.setattr("app.api.routes.telemt.get_telemt_snapshot", boom)
-    response = client.get("/api/telemt")
-    assert response.status_code == 503
-    assert "telemt metrics unavailable" in response.json()["detail"]
-
-
-def test_telemt_json_returns_snapshot(
-    authed: None, monkeypatch: pytest.MonkeyPatch, metrics_text: str
-) -> None:
-    snapshot = build_snapshot(metrics_text)
-
-    async def fake() -> object:
-        return snapshot
-
-    monkeypatch.setattr("app.api.routes.telemt.get_telemt_snapshot", fake)
-    response = client.get("/api/telemt")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["version"] == "3.4.10"
-    assert data["users"][0]["user"] == "hello"
-
-
-def test_telemt_page_renders_with_error(authed: None, monkeypatch: pytest.MonkeyPatch) -> None:
-    async def boom() -> None:
-        raise TelemtUnavailable("connection refused")
-
-    monkeypatch.setattr("app.api.routes.telemt.get_telemt_snapshot", boom)
-    response = client.get("/telemt")
-    assert response.status_code == 200
-    assert "connection refused" in response.text
-    assert "Метрики недоступны" in response.text

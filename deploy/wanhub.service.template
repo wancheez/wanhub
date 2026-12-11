@@ -1,5 +1,5 @@
 [Unit]
-Description=wanhub — FastAPI + Telegram bot
+Description=wanhub Telegram bot
 After=network-online.target
 Wants=network-online.target
 
@@ -10,7 +10,6 @@ Group=__USER__
 WorkingDirectory=__PROJECT_DIR__
 EnvironmentFile=__PROJECT_DIR__/.env
 
-# Единый entrypoint — какие модули поднять, решают ENABLE_WEB/ENABLE_BOT в .env.
 ExecStart=__PROJECT_DIR__/.venv/bin/python -m app
 
 # Restart policy — graceful crash recovery

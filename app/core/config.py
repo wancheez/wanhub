@@ -1,31 +1,10 @@
 import os
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-PROJECT_ROOT = BASE_DIR.parent
-TEMPLATES_DIR = BASE_DIR / "templates"
-STATIC_DIR = BASE_DIR / "static"
-
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
 LOG_DIR = PROJECT_ROOT / "logs"
 
 TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-
-
-def _parse_bool(raw: str, *, default: bool) -> bool:
-    raw = raw.strip().lower()
-    if not raw:
-        return default
-    return raw in ("1", "true", "yes", "on")
-
-
-# Тумблеры компонентов. Управляются из .env, оба по умолчанию включены.
-# ENABLE_WEB  — поднимать ли FastAPI/uvicorn (веб-морда + API).
-# ENABLE_BOT  — поднимать ли Telegram-бота (long-polling).
-# Их читает единый entrypoint `python -m app` (см. app/__main__.py); ENABLE_BOT
-# дополнительно учитывается в lifespan веб-приложения. Бот в любом случае не
-# стартует без TELEGRAM_BOT_TOKEN.
-ENABLE_WEB: bool = _parse_bool(os.getenv("ENABLE_WEB", ""), default=True)
-ENABLE_BOT: bool = _parse_bool(os.getenv("ENABLE_BOT", ""), default=True)
 
 
 def _parse_int(raw: str) -> int | None:
@@ -49,13 +28,7 @@ TELEGRAM_BOT_USERNAME: str | None = (
     os.getenv("TELEGRAM_BOT_USERNAME", "").strip().lstrip("@") or None
 )
 
-# Secret used to sign session cookies for the web auth flow. If unset, we use
-# a process-local random value — this means sessions don't survive restarts
-# and must NOT be relied on for production. Set this in .env in production.
-WEB_SESSION_SECRET: str = os.getenv("WEB_SESSION_SECRET", "").strip()
-
-# URL of the telemt proxy Prometheus endpoint. Empty means feature disabled —
-# /telemt and /api/telemt return 503, bot /telemt replies with a hint.
+# URL of the telemt proxy Prometheus endpoint. When empty, /telemt replies with a hint.
 TELEMT_METRICS_URL: str = os.getenv("TELEMT_METRICS_URL", "").strip()
 
 LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower() or "anthropic"
@@ -156,11 +129,7 @@ IMAGE_QUOTA_DB_PATH: Path = PROJECT_ROOT / "data" / "image_quota.sqlite3"
 IMAGE_ARCHIVE_DIR: Path = PROJECT_ROOT / "data" / "images"
 IMAGE_ARCHIVE_DB_PATH: Path = PROJECT_ROOT / "data" / "images.sqlite3"
 
-APP_TITLE = "My Web Server"
 # Семантическая версия бота. Бампить вручную при заметных изменениях; точную
 # идентификацию сборки (git-коммит) добавляет app/services/version.py. Держать
 # в синхроне с version в pyproject.toml.
 APP_VERSION = "0.3.0"
-
-HOST = "0.0.0.0"
-PORT = 8000

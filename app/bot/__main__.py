@@ -1,36 +1,21 @@
-"""Запуск ТОЛЬКО Telegram-бота, без веб-сервера (uvicorn/FastAPI).
-
-Боту веб не нужен — он работает на long-polling и сам ходит в Telegram за
-апдейтами. Раннер поднимает start_bot() и держит процесс живым до
-SIGINT/SIGTERM, затем корректно гасит бота через stop_bot().
-
-Обычно выбор модулей делается тумблерами ENABLE_WEB/ENABLE_BOT и единым
-entrypoint `python -m app`. Этот модуль — прямой путь «только бот»:
-
-    python -m app.bot          # локально (Ctrl-C для остановки)
-"""
+"""Запуск Telegram-бота в режиме long polling."""
 
 import asyncio
-import logging
 import signal
 
 from dotenv import load_dotenv
 
-# .env должен загрузиться ДО импорта модулей, читающих os.environ на импорте
-# (app.core.config, Anthropic-клиенты) — как и в app/main.py.
+# Конфигурация читает переменные окружения при импорте.
 load_dotenv()
 
 from app.bot.main import start_bot, stop_bot  # noqa: E402
 from app.core.logging import setup_logging  # noqa: E402
 
-log = logging.getLogger("app")
 
-
-async def run_bot_only() -> None:
+async def run_bot() -> None:
     """Поднять бота и ждать сигнала остановки, затем штатно завершиться."""
     setup_logging()
     await start_bot()
-    log.info("bot-only mode: бот запущен без веб-сервера")
 
     # Держим процесс живым, пока не прилетит сигнал от systemd/Ctrl-C.
     stop_event = asyncio.Event()
@@ -44,5 +29,9 @@ async def run_bot_only() -> None:
         await stop_bot()
 
 
+def main() -> None:
+    asyncio.run(run_bot())
+
+
 if __name__ == "__main__":
-    asyncio.run(run_bot_only())
+    main()

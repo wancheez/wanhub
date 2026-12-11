@@ -1,8 +1,5 @@
 POETRY := $(shell command -v poetry 2>/dev/null || echo $(HOME)/.local/bin/poetry)
 
-HOST ?= 0.0.0.0
-PORT ?= 8000
-
 # scripts/fetch_movies.py — оверрайдь через `make fetch-movies LIMIT=500
 # CONCURRENCY=4` и т.п. MIN_VC_* / MIN_VA применяются только к -known
 # вариантам (--source=most_voted).
@@ -24,8 +21,8 @@ help:
 	@echo "  install            - install dependencies (runtime + dev) via poetry"
 	@echo "  update             - update dependencies within version constraints"
 	@echo "  lock               - regenerate poetry.lock"
-	@echo "  run                - run server (no reload)"
-	@echo "  dev                - run server with auto-reload"
+	@echo "  run                - run the Telegram bot"
+	@echo "  dev                - alias for run"
 	@echo "  test               - run pytest"
 	@echo "  coverage           - run pytest with coverage report (term + htmlcov/)"
 	@echo "  clean              - remove caches and __pycache__"
@@ -71,10 +68,9 @@ lock:
 	$(POETRY) lock
 
 run:
-	$(POETRY) run uvicorn app.main:app --host $(HOST) --port $(PORT)
+	$(POETRY) run python -m app
 
-dev:
-	$(POETRY) run uvicorn app.main:app --host $(HOST) --port $(PORT) --reload
+dev: run
 
 test:
 	$(POETRY) run pytest tests/ -v

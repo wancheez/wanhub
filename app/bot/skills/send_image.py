@@ -65,9 +65,6 @@ def extract_image_intent(text: str) -> dict[str, str] | None:
     `raw`      — the user's wording with the leading verb stripped (good for
                  LLM rewriting).
     `fallback` — a regex-cleaned query (used if the LLM rewriter is unavailable).
-
-    Public so the web chat can reuse the same intent matcher without dragging
-    in aiogram-specific handler code.
     """
     stripped = text.strip()
 

@@ -178,14 +178,11 @@ async def _call_llm(
     history: list[dict[str, Any]],
     user_content: UserContent,
     system: list[dict[str, Any]],
-    op: str = "chat",
     *,
     allow_edit: bool = False,
 ) -> ChatReply:
     """Run a server-side tool loop and return text and any edit instruction.
 
-    Shared by the Telegram and web chat services. Caller is responsible for
-    persisting the round-trip into the appropriate history table.
     `allow_edit` подключает клиентский тул edit_image (когда в ходе есть фото).
     """
     messages: list[dict[str, Any]] = [*history, {"role": "user", "content": user_content}]
@@ -206,7 +203,7 @@ async def _call_llm(
             response = await stream.get_final_message()
         # Логируем КАЖДУЮ итерацию: при pause_turn (web_search) их несколько,
         # у каждой свой usage.
-        log_usage(op, response, time.monotonic() - t_start)
+        log_usage("chat", response, time.monotonic() - t_start)
 
         if response.stop_reason != "pause_turn":
             break

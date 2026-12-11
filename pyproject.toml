@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "wanhub"
 version = "0.3.0"
-description = "FastAPI веб-сервер + Telegram-бот с интеграцией Claude"
+description = "Telegram-бот с поддержкой Claude и DeepSeek"
 authors = ["Иван Ерохин <wancheez@gmail.com>"]
 license = "MIT"
 readme = "README.md"
@@ -9,9 +9,6 @@ package-mode = false
 
 [tool.poetry.dependencies]
 python = ">=3.13,<3.15"
-fastapi = "^0.136.1"
-uvicorn = "^0.46.0"
-jinja2 = "^3.1.6"
 pydantic = ">=2.7,<2.13"
 anthropic = "^0.97.0"
 python-dotenv = "^1.2.2"
@@ -19,9 +16,6 @@ aiogram = "^3.27.0"
 httpx = "^0.28.1"
 ddgs = "^9.6.4"
 pillow = "^11.0.0"
-bcrypt = "^5.0.0"
-python-multipart = "^0.0.20"
-itsdangerous = "^2.2.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "^9.0.3"
@@ -37,7 +31,6 @@ source = ["app"]
 branch = true
 omit = [
     "app/__main__.py",
-    "app/main.py",
 ]
 
 [tool.coverage.report]
@@ -70,7 +63,6 @@ select = [
 ]
 ignore = [
     "E501",   # line-length — handled by formatter
-    "B008",   # function-call-in-default-argument (FastAPI Depends pattern)
     "RUF001", # ambiguous-unicode-character-string (Russian quotes/dashes)
     "RUF002", # same, in docstrings
     "RUF003", # same, in comments

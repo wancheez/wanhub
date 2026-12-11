@@ -97,11 +97,7 @@ def resolve_generation_with_reply(text: str, message: Message) -> str:
 
 
 def extract_generate_intent(text: str) -> dict[str, str] | None:
-    """Return {"prompt": ...} if the text is an image-generation request, else None.
-
-    Public so the web chat (или тесты) могут переиспользовать матчер без
-    aiogram-зависимого хендлера.
-    """
+    """Return {"prompt": ...} if the text is an image-generation request, else None."""
     stripped = text.strip()
 
     # Глагол-led: «нарисуй кота», «сгенерируй мне закат».
