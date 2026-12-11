@@ -45,6 +45,7 @@ CHAT_MODEL = os.getenv("CHAT_MODEL", "").strip() or _DEFAULT_CHAT_MODEL
 # картинок (Nano Banana) — скилл «нарисуй …».
 # Пусто → скилл генерации отвечает понятной ошибкой, остальное работает.
 GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "").strip()
+GEMINI_PROXY: str = os.getenv("GEMINI_PROXY", "").strip()
 
 # Модель генерации картинок. Безопасно менять ТОЛЬКО на *-image модели Gemini
 # (метод generateContent): gemini-3.1-flash-image, gemini-3-pro-image,

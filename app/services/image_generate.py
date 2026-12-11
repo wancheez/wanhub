@@ -29,7 +29,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from app.core.config import GEMINI_API_KEY, GEMINI_IMAGE_MODEL
+from app.core.config import GEMINI_API_KEY, GEMINI_IMAGE_MODEL, GEMINI_PROXY
 
 log = logging.getLogger("app")
 
@@ -138,7 +138,7 @@ async def _generate(parts: list[dict], op: str, subject: str) -> GeneratedImage 
 
     start = time.monotonic()
     try:
-        async with httpx.AsyncClient(timeout=GEN_TIMEOUT) as client:
+        async with httpx.AsyncClient(timeout=GEN_TIMEOUT, proxy=GEMINI_PROXY or None) as client:
             r = await client.post(API_URL, json=payload, headers=headers)
     except httpx.HTTPError as e:
         log.info("image %s: %s — %s", op, type(e).__name__, subject)
