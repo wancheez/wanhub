@@ -37,7 +37,7 @@
     }
 
     function renderMessage(role, content) {
-        const wrap = appendBubble(role, role === "user" ? "ты" : "claude");
+        const wrap = appendBubble(role, role === "user" ? "ты" : "бот");
         const body = document.createElement("div");
         body.className = "chat-body";
         body.textContent = content;
@@ -46,7 +46,7 @@
     }
 
     function renderImage(reply, url) {
-        const wrap = appendBubble("assistant", "claude");
+        const wrap = appendBubble("assistant", "бот");
         const caption = document.createElement("div");
         caption.className = "chat-body";
         caption.textContent = reply;
@@ -100,7 +100,7 @@
         sendBtn.disabled = true;
         const typing = document.createElement("div");
         typing.className = "chat-message chat-message--assistant chat-typing";
-        typing.textContent = "claude печатает…";
+        typing.textContent = "бот печатает…";
         historyEl.appendChild(typing);
         historyEl.scrollTop = historyEl.scrollHeight;
 

@@ -1,6 +1,6 @@
-"""Реплика Банкира под суммой офера: LLM Claude → fallback на статику.
+"""Реплика Банкира под суммой офера: LLM с запасной репликой из шаблона.
 
-Зеркало `alias.py` по структуре: singleton AsyncAnthropic, `load_prompt`,
+Зеркало `alias.py` по структуре: общий клиент LLM, `load_prompt`,
 кастомное исключение. Контракт максимально простой — одна строка plain-текста,
 никакого JSON; парсинг — `text.strip()` и cap длины.
 
@@ -16,9 +16,10 @@ import logging
 import random
 import time
 
-from anthropic import APIError, AsyncAnthropic
+from anthropic import APIError
 
 from app.prompts import load as load_prompt
+from app.services.llm import THINKING, LLMConfigurationError, get_async_client, model_for
 from app.services.llm_usage import log_usage
 
 log = logging.getLogger("app")
@@ -128,16 +129,6 @@ _STATIC_LINES: dict[str, list[str]] = {
 
 class BankerVoiceFailed(Exception):
     """Не удалось получить реплику от LLM. Внутреннее: вызывающий ловит сам."""
-
-
-_anthropic_client: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _anthropic_client
-    if _anthropic_client is None:
-        _anthropic_client = AsyncAnthropic()
-    return _anthropic_client
 
 
 def categorize(
@@ -280,12 +271,13 @@ async def banker_line(
         ensure_ascii=False,
     )
     try:
-        client = _get_client()
+        client = get_async_client()
         t_start = time.monotonic()
         response = await asyncio.wait_for(
             client.messages.create(
-                model=BANKER_MODEL,
+                model=model_for(BANKER_MODEL),
                 max_tokens=BANKER_MAX_TOKENS,
+                thinking=THINKING,
                 system=[
                     {
                         "type": "text",
@@ -299,7 +291,7 @@ async def banker_line(
         )
         text = "".join(b.text for b in response.content if b.type == "text").strip()
         if not text:
-            raise BankerVoiceFailed("empty response from claude")
+            raise BankerVoiceFailed("empty response from LLM")
         # Срежем по первой строке (на случай если модель вернёт несколько),
         # снимем возможные кавычки и hard-cap по длине.
         line = text.splitlines()[0].strip().strip("\"'«»")
@@ -311,6 +303,6 @@ async def banker_line(
         log_usage("deal_banker", response, elapsed)
         log.info("deal_banker_voice: cat=%s offer=%d in %.2fs", category, offer, elapsed)
         return line
-    except (APIError, TimeoutError, BankerVoiceFailed, ValueError) as e:
+    except (APIError, LLMConfigurationError, TimeoutError, BankerVoiceFailed, ValueError) as e:
         log.info("deal_banker_voice: fallback (%s)", e.__class__.__name__)
         return _fallback(category, placeholders)

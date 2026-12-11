@@ -36,6 +36,7 @@ from app.services.image_memory import (
     note_quota_refused,
     remember_image_event,
 )
+from app.services.llm import PROVIDER_NAME, LLMConfigurationError
 
 router = Router(name="chat")
 log = logging.getLogger("app")
@@ -420,20 +421,20 @@ async def _do_chat(message: Message, text: str, *, photo: PhotoSize | None = Non
             user_language=user_language,
             image=(photo_bytes, "image/jpeg") if photo_bytes is not None else None,
         )
-    except anthropic.AuthenticationError:
-        await message.answer("⚠️ Anthropic API key отсутствует или недействителен.")
+    except (anthropic.AuthenticationError, LLMConfigurationError):
+        await message.answer(f"⚠️ Ключ {PROVIDER_NAME} API отсутствует или недействителен.")
         return
     except anthropic.APIError as e:
-        log.exception("Anthropic API error in chat")
-        await message.answer(f"⚠️ Ошибка Anthropic: {escape(e.message)}")
+        log.exception("%s API error in chat", PROVIDER_NAME)
+        await message.answer(f"⚠️ Ошибка {PROVIDER_NAME} API: {escape(e.message)}")
         return
 
     if reply.edit_instruction is not None and photo_bytes is not None:
-        # Claude решил, что просят правку. Его текст («Сейчас сделаю») не шлём:
+        # Модель решила, что просят правку. Её текст («Сейчас сделаю») не шлём:
         # если дальше сработает лимит, пользователь получил бы два
         # противоречивых сообщения. Исход запишет _edit_photo_bytes.
         if reply.text:
-            log.info("chat: edit_image tool_use, текст Claude пропущен: %r", reply.text[:200])
+            log.info("chat: edit_image tool_use, текст модели пропущен: %r", reply.text[:200])
         await _edit_photo_bytes(
             message, photo_bytes, reply.edit_instruction, source=EDIT_SOURCE_TOOL, user_text=None
         )

@@ -5,9 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from anthropic import AsyncAnthropic
-
-from app.core.config import CHAT_MODEL, TELEGRAM_BOT_USERNAME
+from app.core.config import CHAT_MODEL, TELEGRAM_BOT_USERNAME, USE_DEEPSEEK
 from app.prompts import load as load_prompt
 from app.services.chat_history import (
     append_message,
@@ -16,6 +14,7 @@ from app.services.chat_history import (
     image_block,
     load_history,
 )
+from app.services.llm import THINKING, get_async_client
 from app.services.llm_usage import log_usage
 
 log = logging.getLogger("app")
@@ -26,13 +25,12 @@ UserContent = str | list[dict[str, Any]]
 
 @dataclass(frozen=True)
 class ChatReply:
-    """Ответ Claude: текст и, если модель вызвала тул edit_image, инструкция для Gemini."""
+    """Ответ модели и, если вызван edit_image, инструкция для Gemini."""
 
     text: str
     edit_instruction: str | None = None
 
 
-# CHAT_MODEL берётся из .env (см. app.core.config), дефолт claude-haiku-4-5.
 MAX_TOKENS = 1024
 MAX_HISTORY_MESSAGES = 20  # how many user+assistant turns to keep in context
 MAX_PAUSE_TURN_ITERATIONS = 3  # cap server-side tool loop resumes
@@ -81,20 +79,20 @@ def _system_prompt(
     ]
 
 
-# Anthropic-hosted tools — run on Anthropic infra, no client implementation needed.
-#
 # Веб-поиск есть в двух версиях. web_search_20260209 — с динамической
 # фильтрацией: модель кодом отсеивает нерелевантные результаты до попадания
 # в контекст (точнее и дешевле по входным токенам). Доступна только на
 # Opus 4.6+, Sonnet 4.6+ и Fable 5; Haiku 4.5 её не поддерживает, для него
-# остаётся базовая web_search_20250305. Параметры и формат ответа
+# остаётся базовая web_search_20250305, её же поддерживает DeepSeek. Формат ответа
 # (web_search_tool_result, pause_turn) у обеих версий одинаковые.
 _WEB_SEARCH_BASIC = "web_search_20250305"
 _WEB_SEARCH_FILTERED = "web_search_20260209"
 
 
 def _web_search_tool_type(model: str) -> str:
-    return _WEB_SEARCH_BASIC if model.startswith("claude-haiku") else _WEB_SEARCH_FILTERED
+    if USE_DEEPSEEK or model.startswith("claude-haiku"):
+        return _WEB_SEARCH_BASIC
+    return _WEB_SEARCH_FILTERED
 
 
 # Effort для чата. На Sonnet 5.5 документация рекомендует low для диалога:
@@ -104,7 +102,7 @@ CHAT_EFFORT = "low"
 
 
 def _output_config(model: str) -> dict[str, Any] | None:
-    return None if model.startswith("claude-haiku") else {"effort": CHAT_EFFORT}
+    return None if USE_DEEPSEEK or model.startswith("claude-haiku") else {"effort": CHAT_EFFORT}
 
 
 _OUTPUT_CONFIG = _output_config(CHAT_MODEL)
@@ -115,7 +113,7 @@ TOOLS: list[dict[str, Any]] = [
     {"type": _web_search_tool_type(CHAT_MODEL), "name": "web_search"},
 ]
 
-# Клиентский тул: Claude видит фото пользователя и, если просят изменить саму
+# Клиентский тул: модель видит фото пользователя и, если просят изменить саму
 # картинку, вызывает edit_image с инструкцией. Сам он ничего не рисует —
 # вызов ловит хендлер (app/bot/handlers/chat.py) и отдаёт инструкцию в Gemini.
 # tool_use-блок в историю не пишется, поэтому tool_result возвращать не нужно.
@@ -148,15 +146,6 @@ EDIT_IMAGE_TOOL: dict[str, Any] = {
     },
 }
 
-_client: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = AsyncAnthropic()
-    return _client
-
 
 def reset_chat(chat_id: int) -> int:
     return clear_history(chat_id)
@@ -185,7 +174,7 @@ def _edit_instruction(blocks: Any) -> str | None:
     return None
 
 
-async def _call_anthropic(
+async def _call_llm(
     history: list[dict[str, Any]],
     user_content: UserContent,
     system: list[dict[str, Any]],
@@ -193,7 +182,7 @@ async def _call_anthropic(
     *,
     allow_edit: bool = False,
 ) -> ChatReply:
-    """Run a server-side tool loop until Claude is done; return text (+ edit call).
+    """Run a server-side tool loop and return text and any edit instruction.
 
     Shared by the Telegram and web chat services. Caller is responsible for
     persisting the round-trip into the appropriate history table.
@@ -201,7 +190,7 @@ async def _call_anthropic(
     """
     messages: list[dict[str, Any]] = [*history, {"role": "user", "content": user_content}]
     tools = [*TOOLS, EDIT_IMAGE_TOOL] if allow_edit else TOOLS
-    client = _get_client()
+    client = get_async_client()
 
     for _ in range(MAX_PAUSE_TURN_ITERATIONS):
         t_start = time.monotonic()
@@ -211,6 +200,7 @@ async def _call_anthropic(
             system=system,  # type: ignore[arg-type]
             messages=messages,  # type: ignore[arg-type]  # SDK TypedDicts; plain dicts work at runtime
             tools=tools,  # type: ignore[arg-type]
+            thinking=THINKING,
             **_EXTRA_PARAMS,
         ) as stream:
             response = await stream.get_final_message()
@@ -225,7 +215,7 @@ async def _call_anthropic(
     else:
         log.warning("chat: pause_turn loop exhausted")
 
-    # Concatenate any text blocks Claude emitted. For web_search the response
+    # Concatenate any text blocks the model emitted. For web_search the response
     # interleaves server_tool_use / web_search_tool_result with text — those
     # text fragments are continuations of one answer, so join without separator.
     text = "".join(b.text for b in response.content if b.type == "text").strip()
@@ -250,7 +240,7 @@ async def chat(
     """Telegram chat: history keyed by chat_id.
 
     `image=(bytes, mime)` — фото из текущего сообщения (vision). Оно уходит
-    Claude image-блоком перед текстом, сохраняется в историю вместе с
+    image-блоком перед текстом, сохраняется в историю вместе с
     user-строкой и включает тул edit_image.
     """
     # SQLite-вызовы синхронные — уводим их в thread pool, чтобы не блокировать event loop.
@@ -266,11 +256,11 @@ async def chat(
     content: UserContent = user_message
     if image is not None:
         content = [image_block(image[0], image[1]), {"type": "text", "text": user_message}]
-    reply = await _call_anthropic(history, content, system, allow_edit=image is not None)
+    reply = await _call_llm(history, content, system, allow_edit=image is not None)
 
     # Persist the round-trip only on success — failed calls don't pollute history.
     await asyncio.to_thread(append_message, chat_id, "user", user_message, image, author=user_name)
-    # На пути через тул текст Claude («Сейчас сделаю») не сохраняем: исход
+    # На пути через тул текст модели («Сейчас сделаю») не сохраняем: исход
     # правки запишет хендлер служебной заметкой (services.image_memory).
     if reply.text and reply.edit_instruction is None:
         await asyncio.to_thread(append_message, chat_id, "assistant", reply.text)

@@ -74,7 +74,7 @@ class _Messages:
 
 def _install(monkeypatch: pytest.MonkeyPatch, *msgs: SimpleNamespace) -> _Messages:
     fake = _Messages(*msgs)
-    monkeypatch.setattr(chat_mod, "_get_client", lambda: SimpleNamespace(messages=fake))
+    monkeypatch.setattr(chat_mod, "get_async_client", lambda: SimpleNamespace(messages=fake))
     return fake
 
 

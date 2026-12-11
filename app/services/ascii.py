@@ -1,10 +1,9 @@
 import random
 import time
 
-import anthropic
-
 from app.prompts import load as load_prompt
 from app.schemas.ascii import AsciiArtResponse
+from app.services.llm import THINKING, get_sync_client, model_for
 from app.services.llm_usage import log_usage
 
 MODEL = "claude-haiku-4-5"
@@ -50,16 +49,6 @@ THEMES = [
 SYSTEM_PROMPT = load_prompt("ascii")
 
 
-_client: anthropic.Anthropic | None = None
-
-
-def _get_client() -> anthropic.Anthropic:
-    global _client
-    if _client is None:
-        _client = anthropic.Anthropic()
-    return _client
-
-
 def _strip_code_fences(text: str) -> str:
     text = text.strip()
     if not text.startswith("```"):
@@ -74,11 +63,12 @@ def _strip_code_fences(text: str) -> str:
 
 def generate_ascii_art() -> AsciiArtResponse:
     subject = random.choice(THEMES)
-    client = _get_client()
+    client = get_sync_client()
     t_start = time.monotonic()
     response = client.messages.create(
-        model=MODEL,
+        model=model_for(MODEL),
         max_tokens=1024,
+        thinking=THINKING,
         system=SYSTEM_PROMPT,
         messages=[{"role": "user", "content": f"Generate ASCII art of {subject}."}],
     )

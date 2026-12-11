@@ -1,4 +1,4 @@
-"""LLM-генерация загадок через Claude.
+"""LLM-генерация загадок.
 
 Зеркало `llm_quiz.py`, но контракт другой: загадка + каноничный ответ +
 список допустимых формулировок (падежные формы, синонимы). Свободный
@@ -11,9 +11,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from anthropic import APIError, AsyncAnthropic
+from anthropic import APIError
 
 from app.prompts import load as load_prompt
+from app.services.llm import THINKING, LLMConfigurationError, get_async_client, model_for
 from app.services.llm_usage import log_usage
 
 log = logging.getLogger("app")
@@ -43,16 +44,6 @@ class GeneratedRiddle:
     hint: str
     explanation: str
     difficulty: str
-
-
-_anthropic_client_riddles: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _anthropic_client_riddles
-    if _anthropic_client_riddles is None:
-        _anthropic_client_riddles = AsyncAnthropic()
-    return _anthropic_client_riddles
 
 
 def _format_avoid_block(avoid: list[str] | tuple[str, ...]) -> str:
@@ -105,12 +96,13 @@ async def generate_riddles(
         "Generate the riddles now."
     )
 
-    client = _get_client()
     t_start = time.monotonic()
     try:
+        client = get_async_client()
         response = await client.messages.create(
-            model=RIDDLES_MODEL,
+            model=model_for(RIDDLES_MODEL),
             max_tokens=RIDDLES_MAX_TOKENS,
+            thinking=THINKING,
             system=[
                 {
                     "type": "text",
@@ -120,12 +112,12 @@ async def generate_riddles(
             ],
             messages=[{"role": "user", "content": user_msg}],
         )
-    except APIError as e:
-        raise RiddlesFailed(f"anthropic api error: {e}") from e
+    except (APIError, LLMConfigurationError) as e:
+        raise RiddlesFailed(f"LLM API error: {e}") from e
 
     text = "".join(b.text for b in response.content if b.type == "text").strip()
     if not text:
-        raise RiddlesFailed("empty response from claude")
+        raise RiddlesFailed("empty response from LLM")
     text = _strip_markdown_fence(text)
 
     try:

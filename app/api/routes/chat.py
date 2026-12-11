@@ -13,6 +13,7 @@ from app.bot.skills.send_image import extract_image_intent
 from app.services import web_chat, web_chat_history
 from app.services.image_query import rewrite_query
 from app.services.image_search import find_image_urls
+from app.services.llm import PROVIDER_NAME, LLMConfigurationError
 
 router = APIRouter(tags=["chat"])
 log = logging.getLogger("app")
@@ -53,11 +54,15 @@ async def post_chat(payload: ChatIn, user: dict = Depends(require_user_api)) -> 
 
     try:
         reply = await web_chat.web_chat(user["id"], payload.message, user_name=user["username"])
-    except anthropic.AuthenticationError as e:
-        raise HTTPException(status_code=503, detail="Anthropic API key missing or invalid") from e
+    except (anthropic.AuthenticationError, LLMConfigurationError) as e:
+        raise HTTPException(
+            status_code=503, detail=f"{PROVIDER_NAME} API key missing or invalid"
+        ) from e
     except anthropic.APIError as e:
-        log.exception("Anthropic API error in web chat")
-        raise HTTPException(status_code=503, detail=f"Anthropic API error: {e.message}") from e
+        log.exception("%s API error in web chat", PROVIDER_NAME)
+        raise HTTPException(
+            status_code=503, detail=f"{PROVIDER_NAME} API error: {e.message}"
+        ) from e
     return ChatOut(reply=reply or "(пустой ответ)")
 
 
@@ -72,7 +77,7 @@ async def _handle_image_intent(user: dict, message: str, intent: dict) -> ChatOu
         web_chat_history.append_message(user["id"], "assistant", reply)
         return ChatOut(reply=reply)
     image_url = urls[0]
-    # Persist a marker so future Claude turns know an image was sent.
+    # Persist a marker so the model knows an image was sent.
     web_chat_history.append_message(
         user["id"], "assistant", f"[отправил картинку «{query}»: {image_url}]"
     )

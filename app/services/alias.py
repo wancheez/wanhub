@@ -15,9 +15,10 @@ import time
 from dataclasses import dataclass
 from typing import Any
 
-from anthropic import APIError, AsyncAnthropic
+from anthropic import APIError
 
 from app.prompts import load as load_prompt
+from app.services.llm import THINKING, LLMConfigurationError, get_async_client, model_for
 from app.services.llm_usage import log_usage
 
 log = logging.getLogger("app")
@@ -47,16 +48,6 @@ class GeneratedAlias:
     clues: tuple[str, str, str, str, str]
     acceptable_answers: tuple[str, ...]
     difficulty: str
-
-
-_anthropic_client_alias: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _anthropic_client_alias
-    if _anthropic_client_alias is None:
-        _anthropic_client_alias = AsyncAnthropic()
-    return _anthropic_client_alias
 
 
 def _format_avoid_block(avoid: list[str] | tuple[str, ...]) -> str:
@@ -110,12 +101,13 @@ async def generate_alias(
         "Generate the words and clues now."
     )
 
-    client = _get_client()
     t_start = time.monotonic()
     try:
+        client = get_async_client()
         response = await client.messages.create(
-            model=ALIAS_MODEL,
+            model=model_for(ALIAS_MODEL),
             max_tokens=ALIAS_MAX_TOKENS,
+            thinking=THINKING,
             system=[
                 {
                     "type": "text",
@@ -125,12 +117,12 @@ async def generate_alias(
             ],
             messages=[{"role": "user", "content": user_msg}],
         )
-    except APIError as e:
-        raise AliasFailed(f"anthropic api error: {e}") from e
+    except (APIError, LLMConfigurationError) as e:
+        raise AliasFailed(f"LLM API error: {e}") from e
 
     text = "".join(b.text for b in response.content if b.type == "text").strip()
     if not text:
-        raise AliasFailed("empty response from claude")
+        raise AliasFailed("empty response from LLM")
     text = _strip_markdown_fence(text)
 
     try:

@@ -1,9 +1,8 @@
 import logging
 import time
 
-from anthropic import AsyncAnthropic
-
 from app.prompts import load as load_prompt
+from app.services.llm import THINKING, get_async_client, model_for
 from app.services.llm_usage import log_usage
 
 log = logging.getLogger("app")
@@ -12,15 +11,6 @@ REWRITE_MODEL = "claude-haiku-4-5"
 REWRITE_MAX_TOKENS = 60
 
 SYSTEM_PROMPT = load_prompt("image_query_rewrite")
-
-_client: AsyncAnthropic | None = None
-
-
-def _get_client() -> AsyncAnthropic:
-    global _client
-    if _client is None:
-        _client = AsyncAnthropic()
-    return _client
 
 
 async def rewrite_query(user_text: str, fallback: str) -> str:
@@ -33,11 +23,12 @@ async def rewrite_query(user_text: str, fallback: str) -> str:
         return fallback
 
     try:
-        client = _get_client()
+        client = get_async_client()
         t_start = time.monotonic()
         async with client.messages.stream(
-            model=REWRITE_MODEL,
+            model=model_for(REWRITE_MODEL),
             max_tokens=REWRITE_MAX_TOKENS,
+            thinking=THINKING,
             system=SYSTEM_PROMPT,
             messages=[{"role": "user", "content": user_text}],
         ) as stream:
